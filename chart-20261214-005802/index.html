@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Signups YHFM2B</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>body{font-family:sans-serif;max-width:720px;margin:2em auto}</style>
+</head>
+<body>
+<h1>Monthly Sign-ups YHFM2B</h1>
+<p>Code: YHFM2B</p>
+<canvas id="chart"></canvas>
+<table id="data"><tr><th>Month</th><th>Sign-ups</th></tr>
+<tr><td>Jan</td><td>12</td></tr><tr><td>Feb</td><td>19</td></tr><tr><td>Mar</td><td>7</td></tr><tr><td>Apr</td><td>23</td></tr></table>
+<script>
+new Chart(document.getElementById('chart'),{type:'bar',data:{labels:['Jan','Feb','Mar','Apr'],datasets:[{label:'Sign-ups',data:[12,19,7,23],backgroundColor:'#4e79a7'}]},options:{plugins:{title:{display:true,text:'Signups YHFM2B'}},scales:{y:{beginAtZero:true}}}});
+</script>
+</body>
+</html>
