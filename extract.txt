@@ -1,0 +1,19 @@
+Reproducible extraction instructions (agent run, 2026-12-17)
+
+1. Open the chart page from the GA6 question ("Open your chart") in the signed-in browser.
+   (The page link is signed and personal, so it is not included here.)
+2. The page embeds the data in a module script:
+     const {type,points} = {"type":"line","points":[{"label":"D01","bucket":2,"image":"data:image/png;base64,..."}, ...]}
+   Each point has a date label, a coarse height bucket, and a PNG data URI that shows the exact
+   dollar value in digits (this PNG is what the tooltip shows on hover or click).
+3. Pull out the JSON with a regex in the browser:
+     JSON.parse(html.match(/const \{type,points\}=(\{.*?\});\n/s)[1])
+4. Draw every point.image scaled up 4x (image-rendering: pixelated) next to its label, take a
+   screenshot, and read the digits (a vision model or manual reading; the font is a plain pixel font).
+5. Sanity check: round(value / 5000) must equal bucket for every point. The y-axis is 13 px per
+   bucket and 65 px per 25k. All 12 points passed.
+6. Write {"assignment": <ID shown on page>, "values": {label: int}} to report.json.
+
+Results:
+D01 12317, D02 50838, D03 10638, D04 14460, D05 86882, D06 55432,
+D07 15281, D08 29530, D09 69545, D10 66669, D11 36362, D12 58098
