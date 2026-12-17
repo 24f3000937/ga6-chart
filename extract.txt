@@ -1,19 +1,75 @@
-Reproducible extraction instructions (agent run, 2026-12-17)
+HOW TO EXTRACT (instructions another agent can follow)
 
-1. Open the chart page from the GA6 question ("Open your chart") in the signed-in browser.
-   (The page link is signed and personal, so it is not included here.)
-2. The page embeds the data in a module script:
-     const {type,points} = {"type":"line","points":[{"label":"D01","bucket":2,"image":"data:image/png;base64,..."}, ...]}
-   Each point has a date label, a coarse height bucket, and a PNG data URI that shows the exact
-   dollar value in digits (this PNG is what the tooltip shows on hover or click).
-3. Pull out the JSON with a regex in the browser:
-     JSON.parse(html.match(/const \{type,points\}=(\{.*?\});\n/s)[1])
-4. Draw every point.image scaled up 4x (image-rendering: pixelated) next to its label, take a
-   screenshot, and read the digits (a vision model or manual reading; the font is a plain pixel font).
-5. Sanity check: round(value / 5000) must equal bucket for every point. The y-axis is 13 px per
-   bucket and 65 px per 25k. All 12 points passed.
-6. Write {"assignment": <ID shown on page>, "values": {label: int}} to report.json.
+1. Open the chart page via the "Open your chart" link on the GA6 page (signed in). Save its HTML
+   (e.g. fetch(link.href,{credentials:'include'}).then(r=>r.text()) in the GA6 tab) as chart.html.
+2. The page embeds `const {type,points}={...}` JSON. Each point has a label (D01..D12), a bar
+   bucket (approx value/5000) and an `image` data: URL: a PNG showing the exact value in a 5x7
+   pixel font scaled 3x (digits start at x=3, 18 px apart).
+3. Decode each PNG, sample the 5x7 glyph cells, match against the digit templates below,
+   and verify round(value/5000) == bucket.
+4. Write {"assignment": <Assignment ID on page>, "values": {label: int}}.
 
-Results:
-D01 12317, D02 50838, D03 10638, D04 14460, D05 86882, D06 55432,
-D07 15281, D08 29530, D09 69545, D10 66669, D11 36362, D12 58098
+Run: python read_values.py chart.html imgs_dir > report.json
+(png_ascii_lib.py, glyphs.py and read_values.py are listed below; put them in one folder.)
+
+===== png_ascii_lib.py =====
+import zlib, struct, sys, glob, os
+def decode(path):
+    d=open(path,'rb').read(); pos=8; idat=b''
+    while pos<len(d):
+        n,=struct.unpack('>I',d[pos:pos+4]); ty=d[pos+4:pos+8]; body=d[pos+8:pos+8+n]; pos+=12+n
+        if ty==b'IHDR': w,h,bd,ct=struct.unpack('>IIBB',body[:10])
+        elif ty==b'IDAT': idat+=body
+    raw=zlib.decompress(idat); bpp={0:1,2:3,4:2,6:4}[ct]; stride=w*bpp; rows=[]; prev=bytearray(stride); i=0
+    for y in range(h):
+        f=raw[i]; line=bytearray(raw[i+1:i+1+stride]); i+=1+stride
+        for x in range(stride):
+            a=line[x-bpp] if x>=bpp else 0; b=prev[x]; c=prev[x-bpp] if x>=bpp else 0
+            if f==1: line[x]=(line[x]+a)&255
+            elif f==2: line[x]=(line[x]+b)&255
+            elif f==3: line[x]=(line[x]+(a+b)//2)&255
+            elif f==4:
+                p=a+b-c; pa,pb,pc=abs(p-a),abs(p-b),abs(p-c)
+                line[x]=(line[x]+(a if pa<=pb and pa<=pc else b if pb<=pc else c))&255
+        rows.append([line[x*bpp] for x in range(w)]); prev=line
+    return rows
+
+===== glyphs.py =====
+import sys, glob, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from png_ascii_lib import decode
+def glyphs(path):
+    rows=decode(path); rows=[r for r in rows if any(v<128 for v in r)]
+    # sample 5x7 cells at scale 3; digits start col 3 + 18*k
+    H=len(rows)//3; out=[]
+    k=0
+    while 3+18*k+15<=len(rows[0]):
+        g=tuple(''.join('#' if rows[3*y+1][3+18*k+3*x+1]<128 else '.' for x in range(5)) for y in range(H))
+        if any('#' in r for r in g): out.append(g)
+        k+=1
+    return out
+
+===== read_values.py =====
+"""Read exact revenue values from the GA6 'Revenue observatory' chart HTML.
+Usage: python read_values.py chart.html imgs_dir
+Each point's value is a 5x7 pixel-font PNG (scale 3) embedded as base64; this decodes
+the PNG (pure Python, zlib), samples each glyph cell and matches it to digit templates."""
+import sys, os, re, json, base64, glob
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from png_ascii_lib import decode
+from glyphs import glyphs
+T={'7':"#####....#...#...#...#....#....#...",'3':"####.....#....#.###.....#....#####.",'1':"..#...##....#....#....#....#...###.",
+'2':".###.#...#....#...#...#...#...#####",'9':".###.#...##...#.####....#....#.###.",'4':"...#...##..#.#.#..#.#####...#....#.",
+'6':".###.#....#....####.#...##...#.###.",'5':"######....#....####.....#....#####.",'8':".###.#...##...#.###.#...##...#.###.",'0':".###.#...##..###.#.###..##...#.###."}
+R={v:k for k,v in T.items()}
+html=open(sys.argv[1],encoding='utf-8').read()
+aid=re.search(r'Assignment ID: <code>([^<]+)</code>',html).group(1)
+pts=json.loads(re.search(r'const \{type,points\}=(\{.*?\});\n',html).group(1))['points']
+vals={}
+for p in pts:
+    path=os.path.join(sys.argv[2],p['label']+'.png')
+    open(path,'wb').write(base64.b64decode(p['image'].split(',',1)[1]))
+    vals[p['label']]=int(''.join(R[''.join(g)] for g in glyphs(path)))
+    print(p['label'],vals[p['label']],'bucket',p['bucket'],'check',round(vals[p['label']]/5000)==p['bucket'],file=sys.stderr)
+print(json.dumps({"assignment":aid,"values":vals}))
+
