@@ -1,0 +1,62 @@
+HOW TO EXTRACT (instructions another agent can follow)
+
+1. In the signed-in GA6 tab, fetch the "Open your chart" link's HTML:
+   fetch(link.href,{credentials:'include'}).then(r=>r.text())
+2. The HTML embeds `const {type,points}={...};`. Save that JSON object as points.json.
+   Each point has label (D01..D12), bucket (bar height, ~value/5000) and image (data: PNG URL)
+   showing the exact value in a 5x7 pixel font scaled 3x (glyphs start at x=3, 18 px apart).
+3. Decode each image to imgs/<label>.png (base64 after the comma).
+4. Run: python ocr.py imgs   -> prints each value's glyphs as 5x7 ASCII art; read the digits.
+   (Both scripts below go in one folder; pure Python stdlib, no PIL needed.)
+5. Verify round(value/5000) == bucket for every point, then write
+   {"assignment": "<Assignment ID shown on page>", "values": {"D01": int, ...}}.
+
+===== png2ascii.py =====
+import zlib,struct,sys,glob,os
+def load(fn):
+    b=open(fn,'rb').read(); i=8; idat=b''; 
+    while i<len(b):
+        l,=struct.unpack('>I',b[i:i+4]); t=b[i+4:i+8]; c=b[i+8:i+8+l]
+        if t==b'IHDR': w,h,bd,ct=struct.unpack('>IIBB',c[:10])
+        if t==b'IDAT': idat+=c
+        i+=12+l
+    raw=zlib.decompress(idat); bpp={0:1,2:3,4:2,6:4}[ct]; stride=w*bpp; rows=[]; prev=bytearray(stride); p=0
+    for y in range(h):
+        f=raw[p]; line=bytearray(raw[p+1:p+1+stride]); p+=1+stride
+        for x in range(stride):
+            a=line[x-bpp] if x>=bpp else 0; up=prev[x]; c=prev[x-bpp] if x>=bpp else 0
+            if f==1: line[x]=(line[x]+a)&255
+            elif f==2: line[x]=(line[x]+up)&255
+            elif f==3: line[x]=(line[x]+(a+up)//2)&255
+            elif f==4:
+                pp=a+up-c; pa,pb,pc=abs(pp-a),abs(pp-up),abs(pp-c)
+                pr=a if pa<=pb and pa<=pc else (up if pb<=pc else c); line[x]=(line[x]+pr)&255
+        rows.append(line); prev=line
+    return w,h,bpp,rows
+if __name__=='__main__':
+  for fn in sys.argv[1:]:
+    w,h,bpp,rows=load(fn); print(fn,w,h,bpp)
+    for r in rows:
+        s=''.join('#' if r[x*bpp]<128 else '.' for x in range(w))
+        if '#' in s: print(s)
+
+===== ocr.py =====
+import sys,glob,os,json
+sys.path.insert(0,os.path.dirname(__file__))
+from png2ascii import load
+G={}
+def cells(fn):
+    w,h,bpp,rows=load(fn)
+    R=[r for r in rows if any(r[x*bpp]<128 for x in range(w))]
+    g=[[1 if R[y*3][x*bpp]<128 else 0 for x in range(w)] for y in range(len(R)//3)]
+    cols=[x for x in range(w) if any(r[x] for r in g)]
+    x0=cols[0]; out=[]
+    x=x0
+    while x<=cols[-1]:
+        glyph=tuple(''.join('#' if g[y][x+3*k] else '.' for k in range(5) if x+3*k<w) for y in range(len(g)))
+        out.append(glyph); x+=18
+    return out
+if __name__=='__main__':
+    for fn in sorted(glob.glob(sys.argv[1]+'/*.png')):
+        gs=cells(fn); print(os.path.basename(fn))
+        for y in range(7): print('  '.join(g[y] for g in gs))
